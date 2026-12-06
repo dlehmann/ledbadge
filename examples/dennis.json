@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "brightness": 100,
+  "messages": [
+    {"text": "DENNIS", "font": "Roboto Condensed", "mode": "fixed"},
+    {"text": "♥ Dennis ♥", "frame": "lines", "spacing": 1, "mode": "left"},
+    {"text": "Dennis", "font": "DejaVu Sans Condensed", "frame": "corners", "mode": "laser", "speed": 5},
+    {"text": "Dennis", "font": "DejaVu Sans Condensed", "frame": "ants", "mode": "snowflake"},
+    {"text": "Hallo, ich bin Dennis", "mode": "left", "speed": 5},
+    {"text": "DENNIS", "font": "Roboto Condensed", "frame": "solid", "mode": "fixed", "blink": true}
+  ]
+}

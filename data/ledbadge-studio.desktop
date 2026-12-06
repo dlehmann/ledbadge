@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=LED badge studio
+GenericName=LED name badge editor
+GenericName[de]=Editor für LED-Namensschilder
+Comment=Program USB LED name badges with text, effects and frames
+Comment[de]=USB-LED-Namensschilder mit Text, Effekten und Rahmen programmieren
+Exec=ledbadge-studio
+Icon=ledbadge-studio
+Terminal=false
+Categories=Utility;Qt;
+Keywords=led;badge;name tag;scrolling text;namensschild;laufschrift;

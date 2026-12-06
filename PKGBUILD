@@ -1,6 +1,6 @@
 # Local PKGBUILD: build from this repository with `makepkg -si`.
 pkgname=ledbadge
-pkgver=1.0.0
+pkgver=1.0.1
 pkgrel=1
 pkgdesc="Program USB LED name badges (11x44, 0416:5020) with text, effects and frames"
 url="https://github.com/dlehmann/ledbadge"

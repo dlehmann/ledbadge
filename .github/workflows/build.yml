@@ -47,7 +47,8 @@ jobs:
         run: |
           pacman -U --noconfirm ledbadge-*.pkg.tar.zst
           ledbadge --version
-          ledbadge -n -p /usr/share/doc/ledbadge/examples/dennis.json
+          # The Arch image skips /usr/share/doc on install (NoExtract).
+          ledbadge -n -p examples/dennis.json
           QT_QPA_PLATFORM=offscreen python -c "from ledbadge import gui"
 
       - uses: actions/upload-artifact@v7

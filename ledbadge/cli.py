@@ -58,13 +58,13 @@ def parse_args(argv):
     p.add_argument("--frame", default="none", help=f"{', '.join(FRAMES)} (default: none)")
     p.add_argument("--ants", action="store_true", help="short for --frame ants")
     p.add_argument("-f", "--font", default=DEFAULT_FONT,
-                   help="font name like 'Roboto Condensed' or a font file (default: DejaVu Sans)")
+                   help=f"font name like 'Roboto Condensed' or a font file (default: {DEFAULT_FONT})")
     p.add_argument("--regular", action="store_true", help="use the regular instead of the bold font")
     p.add_argument("--size", default="0", help="font size in pixels, 0 = fit (default: 0)")
     p.add_argument("--spacing", default="0", help="extra pixels between letters, -1 to 4")
     p.add_argument("--invert-image", action="store_true",
                    help="light up bright instead of dark image pixels")
-    p.add_argument("-d", "--device", help="hidraw device node (default: auto-detect)")
+    p.add_argument("-d", "--device", help="device: hidraw node on Linux, hidapi path elsewhere (default: auto-detect)")
     p.add_argument("-n", "--dry-run", action="store_true", help="only print a preview")
     p.add_argument("-V", "--version", action="version", version=f"%(prog)s {__version__}")
     args = p.parse_args(argv)

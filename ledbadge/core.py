@@ -1,7 +1,8 @@
 """Rendering and USB protocol for 11x44 LED name badges (USB ID 0416:5020).
 
-The badge is driven through the Linux hidraw interface, so no extra USB
-library is needed. Text is rendered with Pillow from any installed font.
+On Linux the badge is driven through the hidraw interface, so no extra USB
+library is needed; on macOS and Windows the hidapi module is used. Text is
+rendered with Pillow from any installed font.
 
 Protocol summary (64-byte HID output reports, no report ID):
   header (64 bytes):
@@ -24,6 +25,7 @@ import glob
 import json
 import os
 import subprocess
+import sys
 import time
 from dataclasses import asdict, dataclass, fields
 from functools import lru_cache
@@ -46,7 +48,18 @@ STATIC_MODES = {"up", "down", "fixed", "snowflake", "picture", "laser"}
 FRAMES = ["none", "ants", "solid", "dotted", "lines", "corners", "rounded"]
 BRIGHTNESS = {100: 0x00, 75: 0x10, 50: 0x20, 25: 0x40}
 
-DEFAULT_FONT = "DejaVu Sans"
+IS_LINUX = sys.platform.startswith("linux")
+IS_WINDOWS = sys.platform == "win32"
+IS_MACOS = sys.platform == "darwin"
+
+if IS_WINDOWS:
+    DEFAULT_FONT = "Arial"
+elif IS_MACOS:
+    DEFAULT_FONT = "Helvetica"
+else:
+    DEFAULT_FONT = "DejaVu Sans"
+# Used when neither the requested nor the default font is installed.
+FALLBACK_FONTS = ("DejaVu Sans", "Arial", "Helvetica", "Liberation Sans", "Noto Sans")
 MIN_SPACING = -1
 MAX_SPACING = 4
 UDEV_HINT = ("Install the udev rule 70-ledbadge.rules from the ledbadge package "
@@ -96,25 +109,100 @@ class Message:
 
 # --------------------------------------------------------------------------- fonts
 
+FONT_EXTENSIONS = (".ttf", ".otf", ".ttc", ".otc")
+
+
+def _font_dirs() -> list[str]:
+    home = os.path.expanduser("~")
+    if IS_WINDOWS:
+        dirs = [os.path.join(os.environ.get("WINDIR", r"C:\Windows"), "Fonts")]
+        if os.environ.get("LOCALAPPDATA"):
+            dirs.append(os.path.join(os.environ["LOCALAPPDATA"], "Microsoft", "Windows", "Fonts"))
+        return dirs
+    if IS_MACOS:
+        return ["/System/Library/Fonts", "/Library/Fonts", os.path.join(home, "Library", "Fonts")]
+    return ["/usr/share/fonts", "/usr/local/share/fonts",
+            os.path.join(home, ".local", "share", "fonts"), os.path.join(home, ".fonts")]
+
+
 @lru_cache(maxsize=None)
-def resolve_font(spec: str, bold: bool = False) -> str:
-    """Return the font file for a path or a fontconfig name like 'Roboto Condensed'."""
+def _font_index() -> dict[str, list[tuple[str, str, int]]]:
+    """Map lower-case family and full font names to (style, file, face index)."""
+    index: dict[str, list[tuple[str, str, int]]] = {}
+    for base in _font_dirs():
+        for root, _dirs, files in os.walk(base):
+            for name in files:
+                if not name.lower().endswith(FONT_EXTENSIONS):
+                    continue
+                path = os.path.join(root, name)
+                collection = name.lower().endswith((".ttc", ".otc"))
+                for face in range(64 if collection else 1):
+                    try:
+                        family, style = ImageFont.truetype(path, 10, index=face).getname()
+                    except (OSError, ValueError):
+                        break
+                    if not family:
+                        continue
+                    entry = (style or "Regular", path, face)
+                    index.setdefault(family.lower(), []).append(entry)
+                    index.setdefault(f"{family} {style}".lower(), []).append(entry)
+    return index
+
+
+_WEIGHTS = (("thin", 100), ("hairline", 100), ("extralight", 200), ("ultralight", 200),
+            ("semilight", 350), ("light", 300), ("semibold", 600), ("demibold", 600),
+            ("extrabold", 800), ("ultrabold", 800), ("bold", 700), ("black", 900),
+            ("heavy", 900), ("medium", 500))
+
+
+def _weight(style: str) -> int:
+    style = style.lower().replace(" ", "").replace("-", "")
+    for word, weight in _WEIGHTS:
+        if word in style:
+            return weight
+    return 400  # regular, book, normal, roman, ...
+
+
+def _pick_face(faces: list[tuple[str, str, int]], bold: bool) -> tuple[str, int]:
+    target = 700 if bold else 400
+
+    def score(face):
+        style = face[0].lower()
+        italic = "italic" in style or "oblique" in style
+        return (italic, abs(_weight(style) - target), len(style))
+    style, path, face = min(faces, key=score)
+    return path, face
+
+
+@lru_cache(maxsize=None)
+def resolve_font(spec: str, bold: bool = False) -> tuple[str, int]:
+    """Return (file, face index) for a font file or a name like 'Roboto Condensed'.
+
+    Like fontconfig on Linux, an unknown name falls back to the default font.
+    """
     if os.path.isfile(spec):
-        return spec
-    pattern = spec + (":weight=bold" if bold else "")
-    try:
-        path = subprocess.run(["fc-match", "-f", "%{file}", pattern],
-                              capture_output=True, text=True, check=True).stdout
-    except (OSError, subprocess.CalledProcessError):
-        path = ""
-    if not os.path.isfile(path):
-        raise BadgeError(f"Font {spec!r} not found")
-    return path
+        return spec, 0
+    if IS_LINUX:
+        pattern = spec + (":weight=bold" if bold else "")
+        try:
+            out = subprocess.run(["fc-match", "-f", "%{file}\n%{index}", pattern],
+                                 capture_output=True, text=True, check=True).stdout
+            path, _, face = out.partition("\n")
+            if os.path.isfile(path):
+                return path, int(face or 0)
+        except (OSError, ValueError, subprocess.CalledProcessError):
+            pass
+    index = _font_index()
+    for name in (spec, DEFAULT_FONT, *FALLBACK_FONTS):
+        faces = index.get(name.lower())
+        if faces:
+            return _pick_face(faces, bold)
+    raise BadgeError(f"Font {spec!r} not found")
 
 
 @lru_cache(maxsize=256)
-def _font(path: str, size: int) -> ImageFont.FreeTypeFont:
-    return ImageFont.truetype(path, size)
+def _font(path: str, face: int, size: int) -> ImageFont.FreeTypeFont:
+    return ImageFont.truetype(path, size, index=face)
 
 
 # --------------------------------------------------------------------------- rendering
@@ -150,11 +238,11 @@ def render_text(text: str, font: str = DEFAULT_FONT, bold: bool = True, size: in
     With size 0 the largest size is picked whose ink fits max_height (and
     max_width, if given). A fixed size that is too high is cut off evenly.
     """
-    path = resolve_font(font, bold)
+    path, face = resolve_font(font, bold)
     if not text.strip():
         return Image.new("1", (1, max_height), 0), size or 0
     if size:
-        ink = _ink(_draw_text(text, _font(path, size), spacing))
+        ink = _ink(_draw_text(text, _font(path, face, size), spacing))
         if ink is None:
             return Image.new("1", (1, max_height), 0), size
         if ink.height > max_height:
@@ -163,7 +251,7 @@ def render_text(text: str, font: str = DEFAULT_FONT, bold: bool = True, size: in
         return ink, size
     ink, used = None, 5
     for candidate in range(24, 4, -1):
-        ink = _ink(_draw_text(text, _font(path, candidate), spacing))
+        ink = _ink(_draw_text(text, _font(path, face, candidate), spacing))
         used = candidate
         if ink is None:
             return Image.new("1", (1, max_height), 0), candidate
@@ -353,8 +441,29 @@ def build_payload(messages: list[Message], brightness: int = 100) -> bytes:
     return payload
 
 
+def _hidapi():
+    """The hidapi module used on macOS and Windows, or None if it is missing."""
+    try:
+        import hid
+    except ImportError:
+        return None
+    return hid
+
+
 def find_device() -> str | None:
-    """Return the hidraw device node of the first connected badge."""
+    """Return the device of the first connected badge.
+
+    On Linux this is a hidraw node like /dev/hidraw3, elsewhere a hidapi path.
+    """
+    if not IS_LINUX:
+        hid = _hidapi()
+        if hid is None:
+            return None
+        for info in hid.enumerate(VENDOR_ID, PRODUCT_ID):
+            path = info.get("path")
+            if path:
+                return path.decode() if isinstance(path, bytes) else path
+        return None
     wanted = f"HID_ID=0003:{VENDOR_ID:08X}:{PRODUCT_ID:08X}"
     for node in sorted(glob.glob("/sys/class/hidraw/hidraw*")):
         try:
@@ -366,17 +475,50 @@ def find_device() -> str | None:
     return None
 
 
+def device_writable(device: str) -> bool:
+    """Whether we may write to the device (only checked on Linux)."""
+    return os.access(device, os.W_OK) if IS_LINUX else True
+
+
+def _reports(payload: bytes):
+    # First byte is the report number; 0 because the badge has none.
+    for i in range(0, len(payload), REPORT_SIZE):
+        yield b"\0" + payload[i:i + REPORT_SIZE]
+
+
+def _send_hidapi(payload: bytes, device: str) -> None:
+    hid = _hidapi()
+    if hid is None:
+        raise BadgeError("The Python module hidapi is missing (pip install hidapi).")
+    dev = hid.device()
+    try:
+        dev.open_path(device.encode())
+    except (OSError, IOError) as exc:
+        raise BadgeError(f"Cannot open the badge: {exc}") from exc
+    try:
+        for report in _reports(payload):
+            if dev.write(report) < 0:
+                raise BadgeError(f"Writing to the badge failed: {dev.error()}")
+            time.sleep(0.005)
+    except (OSError, IOError, ValueError) as exc:
+        raise BadgeError(f"Writing to the badge failed: {exc}") from exc
+    finally:
+        dev.close()
+
+
 def send(payload: bytes, device: str | None = None) -> str:
-    """Write a payload to the badge; returns the device node used."""
+    """Write a payload to the badge; returns the device used."""
     device = device or find_device()
     if not device:
         raise BadgeError("No LED badge found. Plug it in with a data cable "
                          "(many badges ship with a charge-only cable).")
+    if not IS_LINUX:
+        _send_hidapi(payload, device)
+        return device
     try:
         with open(device, "wb", buffering=0) as f:
-            for i in range(0, len(payload), REPORT_SIZE):
-                # First byte is the report number; 0 because the badge has none.
-                f.write(b"\0" + payload[i:i + REPORT_SIZE])
+            for report in _reports(payload):
+                f.write(report)
                 time.sleep(0.005)
     except PermissionError as exc:
         raise BadgeError(f"No permission to write {device}. {UDEV_HINT}") from exc

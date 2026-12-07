@@ -1,0 +1,89 @@
+name: Build macOS and Windows apps
+
+# Builds LED badge studio for macOS (.dmg) and Windows (.exe) on every push.
+# Pushing a version tag like v1.2.3 also adds them to the GitHub release
+# (the Linux packages come from build.yml).
+on:
+  push:
+    branches: [master]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: macOS app (Apple silicon)
+            os: macos-latest
+            artifact: macos-app
+          - name: Windows app
+            os: windows-latest
+            artifact: windows-app
+    steps:
+      - name: Check out
+        uses: actions/checkout@v7
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+
+      - name: Install dependencies
+        run: python -m pip install -r packaging/desktop/requirements.txt
+
+      - name: Check version
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        run: |
+          tag="${GITHUB_REF_NAME#v}"
+          appver=$(python -c "import ledbadge; print(ledbadge.__version__)")
+          if [ "$tag" != "$appver" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match __version__ ($appver)"
+            exit 1
+          fi
+
+      - name: Test command line
+        shell: bash
+        run: |
+          python -m ledbadge --version
+          python -m ledbadge -n -p examples/dennis.json
+
+      - name: Build app
+        run: python packaging/desktop/build.py
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.artifact }}
+          path: dist/ledbadge-studio-*
+
+  release:
+    name: Add to release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          merge-multiple: true
+
+      - name: Upload to release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha256sum ledbadge-studio-* > sha256sums-desktop.txt
+          cat sha256sums-desktop.txt
+          # build.yml may have created the release already; then just add the files.
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
+            --title "ledbadge ${GITHUB_REF_NAME#v}" --generate-notes || true
+          gh release upload "$GITHUB_REF_NAME" ledbadge-studio-* sha256sums-desktop.txt \
+            --repo "$GITHUB_REPOSITORY" --clobber

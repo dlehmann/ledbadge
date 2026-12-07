@@ -100,7 +100,8 @@ jobs:
         run: |
           sha256sum ledbadge* > sha256sums.txt
           cat sha256sums.txt
-          gh release create "$GITHUB_REF_NAME" ledbadge* sha256sums.txt \
-            --repo "$GITHUB_REPOSITORY" \
-            --title "ledbadge ${GITHUB_REF_NAME#v}" \
-            --generate-notes
+          # desktop.yml may have created the release already; then just add the files.
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
+            --title "ledbadge ${GITHUB_REF_NAME#v}" --generate-notes || true
+          gh release upload "$GITHUB_REF_NAME" ledbadge* sha256sums.txt \
+            --repo "$GITHUB_REPOSITORY" --clobber

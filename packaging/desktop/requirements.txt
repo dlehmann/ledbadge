@@ -1,0 +1,4 @@
+PySide6-Essentials>=6.7
+Pillow>=10
+hidapi>=0.14
+pyinstaller>=6.10

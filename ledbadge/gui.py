@@ -4,7 +4,7 @@ import copy
 import os
 import sys
 
-from PySide6.QtCore import QSize, Qt, QTimer
+from PySide6.QtCore import QLocale, QSize, Qt, QTimer
 from PySide6.QtGui import QFont, QIcon, QKeySequence, QShortcut
 from PySide6.QtWidgets import (QApplication, QButtonGroup, QCheckBox, QFileDialog, QFontComboBox,
                                QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit,
@@ -12,9 +12,9 @@ from PySide6.QtWidgets import (QApplication, QButtonGroup, QCheckBox, QFileDialo
                                QPushButton, QSizePolicy, QSlider, QSplitter, QToolButton, QVBoxLayout,
                                QWidget)
 
-from . import __version__
+from . import __version__, i18n
 from .core import (FRAMES, MAX_MESSAGES, MAX_SPACING, MIN_SPACING, MODES, BadgeError, Message,
-                   bitmap_rows, build_payload, find_device, image_to_pixels, load_image,
+                   bitmap_rows, build_payload, device_writable, find_device, image_to_pixels, load_image,
                    load_preset, render_message, save_preset, send)
 from .i18n import tr
 from .pixeleditor import PixelEditor
@@ -49,7 +49,12 @@ def theme_icon(names):
 
 
 def config_dir():
-    base = os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")
+    if sys.platform == "win32":
+        base = os.environ.get("APPDATA") or os.path.expanduser("~")
+    elif sys.platform == "darwin":
+        base = os.path.expanduser("~/Library/Application Support")
+    else:
+        base = os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")
     return os.path.join(base, "ledbadge")
 
 
@@ -439,7 +444,7 @@ class MainWindow(QMainWindow):
         device = find_device()
         if not device:
             text, color = tr("No badge found"), "palette(mid)"
-        elif not os.access(device, os.W_OK):
+        elif not device_writable(device):
             text, color = tr("Badge found, no permission"), "#e0a020"
         else:
             text, color = tr("Badge connected"), "#3daa5c"
@@ -553,12 +558,14 @@ class MainWindow(QMainWindow):
 def app_icon():
     icon = QIcon.fromTheme(APP_ID)
     if icon.isNull():
+        # Next to the package in the source tree and in the macOS/Windows bundles.
         local = os.path.join(os.path.dirname(__file__), "..", "data", f"{APP_ID}.svg")
         icon = QIcon(local)
     return icon
 
 
 def main():
+    i18n.use_system_language(QLocale.system().name())
     app = QApplication(sys.argv)
     app.setApplicationName("ledbadge-studio")
     app.setApplicationDisplayName("LED badge studio")
@@ -567,6 +574,8 @@ def main():
     app.setWindowIcon(app_icon())
     window = MainWindow()
     window.show()
+    if "--smoke-test" in sys.argv:  # used by CI: start, show the window, quit
+        QTimer.singleShot(500, app.quit)
     return app.exec()
 
 

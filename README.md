@@ -5,7 +5,8 @@
 <h1 align="center">ledbadge</h1>
 
 Program the cheap USB LED name badges (11 × 44 pixels, USB ID `0416:5020`,
-often sold as "LED name badge" and reported as *Winbond CH546*) on Linux.
+often sold as "LED name badge" and reported as *Winbond CH546*) on Linux,
+macOS and Windows.
 
 **LED badge studio** is a graphical editor with a live preview of the badge.
 The **`ledbadge`** command does the same from the terminal.
@@ -28,7 +29,8 @@ The **`ledbadge`** command does the same from the terminal.
 - Pixel editor to draw messages by hand, and image import (PNG, JPEG, SVG, …).
 - Presets: save and load your messages as JSON files; the last session is
   restored automatically.
-- No extra USB library needed: the badge is driven through Linux `hidraw`.
+- On Linux no extra USB library is needed: the badge is driven through
+  `hidraw`. The macOS and Windows apps bring everything they need.
 - English and German user interface (picked from your system language).
 
 | Fixed text with a solid frame | Snowflake effect with marching ants |
@@ -39,8 +41,8 @@ The **`ledbadge`** command does the same from the terminal.
 
 ## Installation
 
-Packages for CachyOS / Arch Linux and Debian / Ubuntu are attached to every
-[release](https://github.com/dlehmann/ledbadge/releases).
+Packages for CachyOS / Arch Linux, Debian / Ubuntu, macOS and Windows are
+attached to every [release](https://github.com/dlehmann/ledbadge/releases).
 
 **CachyOS / Arch Linux**
 
@@ -65,8 +67,28 @@ or build it with `packaging/debian/build-deb.sh`.
 The packages install a udev rule (`70-ledbadge.rules`) that gives the
 logged-in user access to the badge. **Replug the badge** after installing.
 
+**macOS** (Apple silicon)
+
+Open `ledbadge-studio-*-macos-arm64.dmg` and drag **LED badge studio** into
+*Applications*. The app is not notarized by Apple, so macOS blocks it on the
+first start: open *System Settings → Privacy & Security* and click
+**Open Anyway**, or run
+
+```bash
+xattr -dr com.apple.quarantine "/Applications/LED badge studio.app"
+```
+
+**Windows**
+
+Download `ledbadge-studio-*-windows-x64.exe` and start it; no installation is
+needed. The program is not signed, so Windows SmartScreen may warn about it:
+click **More info → Run anyway**. Windows talks to the badge with its built-in
+HID driver.
+
+The macOS and Windows apps are built with `packaging/desktop/build.py`.
+
 > Many badges ship with a charge-only USB cable. If the badge doesn't show up
-> in `lsusb`, try another cable.
+> (in `lsusb` on Linux), try another cable.
 
 ## Usage
 

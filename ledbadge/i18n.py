@@ -81,6 +81,17 @@ _lang = (os.environ.get("LC_ALL") or os.environ.get("LC_MESSAGES")
 _table = GERMAN if _lang.startswith("de") else {}
 
 
+def use_system_language(name: str) -> None:
+    """Use the language reported by the desktop (e.g. Qt's "de_DE").
+
+    Only applies when no locale environment variable is set, which is the
+    usual case for apps started on macOS and Windows.
+    """
+    global _table
+    if not _lang:
+        _table = GERMAN if name.lower().startswith("de") else {}
+
+
 def tr(text: str, **kwargs) -> str:
     result = _table.get(text, text)
     return result.format(**kwargs) if kwargs else result

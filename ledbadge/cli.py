@@ -97,6 +97,15 @@ def messages_from_args(args) -> list[Message]:
     return messages
 
 
+def console_safe(text: str) -> str:
+    """Use plain ASCII for the preview if the console can't show it (e.g. cp1252)."""
+    try:
+        text.encode(sys.stdout.encoding or "ascii")
+    except UnicodeEncodeError:
+        return text.replace("\u2588", "#").replace("\u00b7", ".")
+    return text
+
+
 def main(argv=None) -> int:
     args = parse_args(argv)
     try:
@@ -108,7 +117,7 @@ def main(argv=None) -> int:
         else:
             messages, brightness = messages_from_args(args), args.brightness
         for msg in messages:
-            print(preview_text(render_message(msg)[0]) + "\n")
+            print(console_safe(preview_text(render_message(msg)[0])) + "\n")
         payload = build_payload(messages, brightness)
         if args.dry_run:
             print(f"{len(payload)} bytes, not sent (dry run)")

@@ -225,19 +225,27 @@ def frame_pixel(kind: str, x: int, y: int, width: int = WIDTH, height: int = HEI
     return False
 
 
+ANTS_STEPS_PER_SECOND = 10  # measured on a real badge
+
+
 def ants_pixel(x: int, y: int, phase: int, width: int = WIDTH, height: int = HEIGHT) -> bool:
-    """Approximation of the badge's own marching-ants border at a given phase."""
+    """The badge's own marching-ants border at a given phase.
+
+    Measured on a real badge: every fourth LED of the outermost ring is lit
+    and the dots move counter-clockwise, one LED per step. The top and bottom
+    rows own the corners; the bottom row and the left column are out of step
+    with the others by two LEDs.
+    """
+    p = -phase
     if y == 0:
-        i = x
-    elif x == width - 1:
-        i = width + y
-    elif y == height - 1:
-        i = width + height + (width - 1 - x)
-    elif x == 0:
-        i = 2 * width + height + (height - 1 - y)
-    else:
-        return False
-    return (i + phase) % 4 < 2
+        return (x - p) % 4 == 0
+    if y == height - 1:
+        return (x + p - 2) % 4 == 0
+    if x == width - 1:
+        return (y - p - 1) % 4 == 0
+    if x == 0:
+        return (y + p) % 4 == 0
+    return False
 
 
 def drawn_frame(msg: Message) -> bool:
@@ -276,6 +284,20 @@ def render_message(msg: Message) -> tuple[Image.Image, int]:
     return out, size
 
 
+def badge_bitmap(msg: Message) -> Image.Image:
+    """The bitmap as it has to be sent so the badge shows what the preview shows.
+
+    With the marching-ants border switched on, the badge draws the picture one
+    column further to the right; this is undone here by shifting it left.
+    """
+    img = render_message(msg)[0]
+    if msg.frame == "ants" and img.width > 1:
+        shifted = Image.new("1", img.size, 0)
+        shifted.paste(img.crop((1, 0, img.width, img.height)), (0, 0))
+        img = shifted
+    return img
+
+
 def bitmap_rows(img: Image.Image) -> list[list[bool]]:
     px = img.load()
     return [[bool(px[x, y]) for x in range(img.width)] for y in range(img.height)]
@@ -312,7 +334,7 @@ def build_payload(messages: list[Message], brightness: int = 100) -> bytes:
     body = bytearray()
     for i, msg in enumerate(messages):
         msg.validate()
-        columns, data = to_columns(render_message(msg)[0])
+        columns, data = to_columns(badge_bitmap(msg))
         body += data
         if msg.blink:
             header[6] |= 1 << i

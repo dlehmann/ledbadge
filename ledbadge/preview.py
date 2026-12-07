@@ -1,18 +1,20 @@
 """Animated LED matrix preview that imitates the badge's display modes."""
 
 import math
-import random
 import time
 
 from PySide6.QtCore import QRectF, Qt, QTimer
 from PySide6.QtGui import QColor, QPainter, QPixmap
 from PySide6.QtWidgets import QSizePolicy, QWidget
 
-from .core import HEIGHT, WIDTH, ants_pixel, frame_pixel
+from .core import ANTS_STEPS_PER_SECOND, HEIGHT, WIDTH, ants_pixel, frame_pixel
 
 LED_ON = QColor(255, 70, 40)
 LED_OFF = QColor(48, 22, 18)
 BACKGROUND = QColor(17, 17, 17)
+# How long the badge holds a static message between building it up and
+# taking it down (measured: about 2.5 seconds).
+HOLD_SECONDS = 2.5
 
 
 class LedPreview(QWidget):
@@ -32,7 +34,6 @@ class LedPreview(QWidget):
         self.brightness = 100
         self.start = time.monotonic()
         self.frozen_at = None  # fixed time for screenshots
-        self.snow_rank = list(range(WIDTH * HEIGHT))
         self.setMinimumSize(WIDTH * 6, HEIGHT * 6)
         self.setFixedHeight(150)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
@@ -63,53 +64,109 @@ class LedPreview(QWidget):
 
     def restart(self):
         self.start = time.monotonic()
-        order = list(range(WIDTH * HEIGHT))
-        random.shuffle(order)
-        self.snow_rank = [0] * len(order)
-        for rank, idx in enumerate(order):
-            self.snow_rank[idx] = rank
+
+    def tick(self):
+        """Seconds per animation step at the current speed.
+
+        Measured on a real badge: speed 4 moves 13 columns per second,
+        speed 6 moves 30; the other speeds are interpolated from these.
+        """
+        return 0.077 * (0.033 / 0.077) ** ((self.speed - 4) / 2)
 
     def grid(self, elapsed):
-        """Compute which LEDs are lit after `elapsed` seconds."""
+        """Compute which LEDs are lit after `elapsed` seconds.
+
+        The timings follow a video of a real badge: a message is built up,
+        held for a while (for the static effects) and taken down again.
+        """
         rows = self.rows
         bw = len(rows[0])
-        step = int(elapsed * (6 + self.speed * 5))
+        tick = self.tick()
+        step = int(elapsed / tick)
         offset = max(0, (WIDTH - bw) // 2)
-        cycle = step % (WIDTH * 2 + 20)
-        frame = 0
-        if self.mode == "animation":
+        hold = max(1, round(HOLD_SECONDS / tick))
+
+        def pixel(sx, sy):
+            return 0 <= sx < bw and 0 <= sy < HEIGHT and rows[sy][sx]
+
+        def phases(build, leave):
+            """Split the loop into build up, hold and take down."""
+            s = step % (build + hold + leave)
+            if s < build:
+                return "in", s
+            if s < build + hold:
+                return "hold", 0
+            return "out", s - build - hold
+
+        grid = [[False] * WIDTH for _ in range(HEIGHT)]
+        mode = self.mode
+        if mode in ("left", "right"):
+            s = step % (bw + WIDTH)
+            for y in range(HEIGHT):
+                for x in range(WIDTH):
+                    sx = x - WIDTH + s if mode == "left" else x + bw - s
+                    grid[y][x] = pixel(sx, y)
+        elif mode == "animation":
             frame = int(elapsed * self.speed * 0.75) % max(1, math.ceil(bw / WIDTH))
-        slide = HEIGHT - min(HEIGHT, step % (HEIGHT + 30))
-        grid = []
-        for y in range(HEIGHT):
-            line = []
-            for x in range(WIDTH):
-                sy = y
-                if self.mode == "left":
-                    sx = x - WIDTH + step % (bw + WIDTH)
-                elif self.mode == "right":
-                    sx = x + bw - step % (bw + WIDTH)
-                elif self.mode == "animation":
-                    sx = frame * WIDTH + x
+            for y in range(HEIGHT):
+                for x in range(WIDTH):
+                    grid[y][x] = pixel(frame * WIDTH + x, y)
+        elif mode in ("up", "down"):
+            phase, s = phases(HEIGHT, HEIGHT)
+            shift = {"in": HEIGHT - s, "hold": 0, "out": -s - 1}[phase]
+            if mode == "down":
+                shift = -shift
+            for y in range(HEIGHT):
+                for x in range(WIDTH):
+                    grid[y][x] = pixel(x - offset, y - shift)
+        elif mode == "laser":
+            # Columns appear from the left; the newest one shoots its lit
+            # rows to the right edge. Taking down works the same way from
+            # the left, with the beams going to the left edge.
+            phase, c = phases(WIDTH, WIDTH)
+            for y in range(HEIGHT):
+                for x in range(WIDTH):
+                    if phase == "hold":
+                        on = pixel(x - offset, y)
+                    elif phase == "in":
+                        on = pixel(x - offset, y) if x < c else (
+                            x >= c and pixel(c - offset, y))
+                    else:
+                        on = pixel(x - offset, y) if x > c else pixel(c - offset, y)
+                    grid[y][x] = on
+        elif mode == "snowflake":
+            # The rows fall in from the top one after another, bottom row
+            # first, and fall out at the bottom the same way.
+            gap = 2
+            span = gap * (HEIGHT - 1) + HEIGHT
+            phase, s = phases(span, span)
+            for r in range(HEIGHT):
+                k = HEIGHT - 1 - r  # bottom row starts first
+                if phase == "hold":
+                    y = r
+                elif phase == "in":
+                    t = s - k * gap
+                    if t < 0:
+                        continue
+                    y = min(r, t)
                 else:
-                    sx = x - offset
-                    if self.mode == "up":
-                        sy = y - slide
-                    elif self.mode == "down":
-                        sy = y + slide
-                on = 0 <= sx < bw and 0 <= sy < HEIGHT and rows[sy][sx]
-                if self.mode == "laser" and x > cycle:
-                    on = False
-                elif self.mode == "picture" and abs(x - WIDTH / 2) > cycle / 2:
-                    on = False
-                elif self.mode == "snowflake" and self.snow_rank[y * WIDTH + x] > cycle * 6:
-                    on = False
-                line.append(on)
-            grid.append(line)
+                    t = s - k * gap
+                    y = r + max(0, t + 1) if t >= 0 else r
+                if 0 <= y < HEIGHT:
+                    for x in range(WIDTH):
+                        grid[y][x] = grid[y][x] or pixel(x - offset, r)
+        else:  # fixed, picture
+            cycle = step % (WIDTH * 2 + 20)
+            for y in range(HEIGHT):
+                for x in range(WIDTH):
+                    on = pixel(x - offset, y)
+                    if mode == "picture" and abs(x - WIDTH / 2) > cycle / 2:
+                        on = False
+                    grid[y][x] = on
         if self.blink and int(elapsed * 2.5) % 2:
             grid = [[False] * WIDTH for _ in range(HEIGHT)]
         if self.ants:
-            phase = int(elapsed * 8)
+            phase = int(elapsed * ANTS_STEPS_PER_SECOND)
             for y in range(HEIGHT):
                 for x in range(WIDTH):
                     if ants_pixel(x, y, phase):

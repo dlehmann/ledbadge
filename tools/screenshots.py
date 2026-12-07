@@ -58,7 +58,7 @@ def main():
     w.show()
     app.processEvents()
 
-    w.preview.frozen_at = 1.55  # mid-scroll
+    w.preview.frozen_at = 3.42  # heart and "Den" in view
     shot(w, "main-window.png")
 
     w.slot_list.setCurrentRow(5)

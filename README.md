@@ -112,8 +112,10 @@ header (effect, speed, blink, border and length per message) followed by the
 bitmaps. The protocol is documented at the top of
 [`ledbadge/core.py`](ledbadge/core.py).
 
-The preview imitates the badge's effects; timing and details on the real badge
-may differ slightly.
+The preview imitates the badge's effects with timings measured on a real badge
+(speeds other than 4 and 6 are interpolated, so they may differ slightly). The
+badge draws pictures with the marching-ants border one column further to the
+right; ledbadge compensates for this when sending.
 
 ## Development
 

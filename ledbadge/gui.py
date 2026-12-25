@@ -15,7 +15,7 @@ from PySide6.QtWidgets import (QApplication, QButtonGroup, QCheckBox, QFileDialo
 from . import __version__, i18n
 from .core import (FRAMES, MAX_MESSAGES, MAX_SPACING, MIN_SPACING, MODES, BadgeError, Message,
                    bitmap_rows, build_payload, device_writable, find_device, image_to_pixels, load_image,
-                   load_preset, render_message, save_preset, send)
+                   load_preset, render_message, save_preset, send_messages)
 from .i18n import tr
 from .pixeleditor import PixelEditor
 from .preview import LedPreview, frame_pixmap
@@ -542,13 +542,12 @@ class MainWindow(QMainWindow):
 
     def send_to_badge(self):
         try:
-            payload = build_payload(copy.deepcopy(self.messages), self.brightness)
-            device = send(payload)
+            device, sent_bytes = send_messages(copy.deepcopy(self.messages), self.brightness)
         except BadgeError as exc:
             QMessageBox.warning(self, tr("Send to badge"), str(exc))
             return
         self.statusBar().showMessage(
-            tr("Sent {bytes} bytes to {device}", bytes=len(payload), device=device), 5000)
+            tr("Sent {bytes} bytes to {device}", bytes=sent_bytes, device=device), 5000)
 
     def closeEvent(self, event):
         self.save_session()

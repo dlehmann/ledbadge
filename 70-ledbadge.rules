@@ -1,3 +1,4 @@
-# Give the logged-in user access to the USB LED name badge (0416:5020).
+# Give the logged-in user access to the USB LED name badges (0416:5020 and 0483:5750).
 # Must sort before 73-seat-late.rules, which applies the uaccess tag.
 SUBSYSTEM=="hidraw", ATTRS{idVendor}=="0416", ATTRS{idProduct}=="5020", TAG+="uaccess"
+SUBSYSTEM=="hidraw", ATTRS{idVendor}=="0483", ATTRS{idProduct}=="5750", TAG+="uaccess"

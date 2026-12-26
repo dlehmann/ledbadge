@@ -513,7 +513,8 @@ def build_hdsmart_payload(messages: list[Message]) -> bytes:
         image_block = struct.pack(">HHB", len(bits) + 5, n_chunks * WIDTH, 0) + bits
         pheader = bytearray(30)
         struct.pack_into(">H", pheader, 0, 30 + len(image_block))
-        pheader[2:6] = bytes([HDSMART_EFFECTS[msg.mode], msg.speed, 3, int(bool(msg.blink))])
+        hold = 0 if msg.mode in ("left", "right") else 3
+        pheader[2:6] = bytes([HDSMART_EFFECTS[msg.mode], msg.speed, hold, int(bool(msg.blink))])
         pheader[6] = 1 if msg.frame == "ants" else 0
         pheader[7] = 5  # Default border speed.
         pheader[10] = 1

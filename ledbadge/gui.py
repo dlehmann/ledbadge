@@ -13,9 +13,10 @@ from PySide6.QtWidgets import (QApplication, QButtonGroup, QCheckBox, QFileDialo
                                QWidget)
 
 from . import __version__, i18n
-from .core import (FRAMES, MAX_MESSAGES, MAX_SPACING, MIN_SPACING, MODES, BadgeError, Message,
+from .core import (DEFAULT_FONT, FRAMES, MAX_MESSAGES, MAX_SPACING, MIN_SPACING, MODES,
+                   PIXEL_FONT_NAME, BadgeError, Message,
                    bitmap_rows, build_payload, device_writable, find_device, image_to_pixels, load_image,
-                   load_preset, render_message, save_preset, send)
+                   load_preset, render_message, save_preset, send_messages)
 from .i18n import tr
 from .pixeleditor import PixelEditor
 from .preview import LedPreview, frame_pixmap
@@ -135,10 +136,14 @@ class MainWindow(QMainWindow):
         self.font_box = QFontComboBox()
         self.font_box.setFontFilters(QFontComboBox.ScalableFonts)
         self.font_box.currentFontChanged.connect(self.controls_changed)
+        self.pixel_font_box = QCheckBox(tr("LED 5×7"))
+        self.pixel_font_box.setToolTip(tr("Built-in crisp pixel font (fits inside borders)"))
+        self.pixel_font_box.toggled.connect(self.controls_changed)
         self.bold_btn = self.tool_button("format-text-bold", tr("Bold"), self.controls_changed)
         self.bold_btn.setCheckable(True)
         font_row = QHBoxLayout()
         font_row.addWidget(self.font_box, 1)
+        font_row.addWidget(self.pixel_font_box)
         font_row.addWidget(self.bold_btn)
 
         self.auto_size = QCheckBox(tr("Auto"))
@@ -152,6 +157,11 @@ class MainWindow(QMainWindow):
         self.spacing_slider.valueChanged.connect(self.controls_changed)
         self.spacing_label = QLabel()
         self.spacing_label.setMinimumWidth(48)
+        self.threshold_slider = QSlider(Qt.Horizontal, minimum=0, maximum=255)
+        self.threshold_slider.setToolTip(tr("0 = FreeType 1-bit; 1–255 = grayscale cutoff"))
+        self.threshold_slider.valueChanged.connect(self.controls_changed)
+        self.threshold_label = QLabel()
+        self.threshold_label.setMinimumWidth(48)
 
         size_grid = QGridLayout()
         size_head = QHBoxLayout()
@@ -164,6 +174,9 @@ class MainWindow(QMainWindow):
         size_grid.addWidget(QLabel(tr("Letter spacing")), 0, 2, 1, 2)
         size_grid.addWidget(self.spacing_slider, 1, 2)
         size_grid.addWidget(self.spacing_label, 1, 3)
+        size_grid.addWidget(QLabel(tr("Threshold")), 2, 0, 1, 2)
+        size_grid.addWidget(self.threshold_slider, 3, 0, 1, 3)
+        size_grid.addWidget(self.threshold_label, 3, 3)
         size_grid.setColumnStretch(0, 1)
         size_grid.setColumnStretch(2, 1)
         size_grid.setHorizontalSpacing(12)
@@ -342,12 +355,15 @@ class MainWindow(QMainWindow):
         m = self.msg
         self.loading = True
         self.text_edit.setText(m.text)
-        self.font_box.setCurrentFont(QFont(m.font))
+        is_pixel = m.font == PIXEL_FONT_NAME
+        self.pixel_font_box.setChecked(is_pixel)
+        self.font_box.setCurrentFont(QFont(DEFAULT_FONT if is_pixel else m.font))
         self.bold_btn.setChecked(m.bold)
         self.auto_size.setChecked(m.size == 0)
         if m.size:
             self.size_slider.setValue(m.size)
         self.spacing_slider.setValue(m.spacing)
+        self.threshold_slider.setValue(m.threshold)
         self.frame_group.button(FRAMES.index(m.frame)).setChecked(True)
         self.mode_group.button(MODES.index(m.mode)).setChecked(True)
         self.speed_slider.setValue(m.speed)
@@ -360,10 +376,12 @@ class MainWindow(QMainWindow):
         if self.loading:
             return
         m = self.msg
-        m.font = self.font_box.currentFont().family()
+        m.font = (PIXEL_FONT_NAME if self.pixel_font_box.isChecked()
+                  else self.font_box.currentFont().family())
         m.bold = self.bold_btn.isChecked()
         m.size = 0 if self.auto_size.isChecked() else self.size_slider.value()
         m.spacing = self.spacing_slider.value()
+        m.threshold = self.threshold_slider.value()
         m.frame = FRAMES[self.frame_group.checkedId()]
         m.mode = MODES[self.mode_group.checkedId()]
         m.speed = self.speed_slider.value()
@@ -400,12 +418,16 @@ class MainWindow(QMainWindow):
         """Re-render the current message and update everything that shows it."""
         m = self.msg
         drawing = bool(m.pixels)
+        is_pixel = m.font == PIXEL_FONT_NAME
+        self.pixel_font_box.setEnabled(not drawing)
+        self.spacing_slider.setEnabled(not drawing)
         for w in (self.font_box, self.bold_btn, self.auto_size, self.size_slider,
-                  self.spacing_slider):
-            w.setEnabled(not drawing)
+                  self.threshold_slider):
+            w.setEnabled(not drawing and not is_pixel)
         self.drawing_note.setVisible(drawing)
         self.speed_label.setText(str(m.speed))
         self.spacing_label.setText(f"{m.spacing} px")
+        self.threshold_label.setText(tr("1-bit") if m.threshold == 0 else str(m.threshold))
         try:
             img, size = render_message(m)
             rows = bitmap_rows(img)
@@ -542,13 +564,12 @@ class MainWindow(QMainWindow):
 
     def send_to_badge(self):
         try:
-            payload = build_payload(copy.deepcopy(self.messages), self.brightness)
-            device = send(payload)
+            device, sent_bytes = send_messages(copy.deepcopy(self.messages), self.brightness)
         except BadgeError as exc:
             QMessageBox.warning(self, tr("Send to badge"), str(exc))
             return
         self.statusBar().showMessage(
-            tr("Sent {bytes} bytes to {device}", bytes=len(payload), device=device), 5000)
+            tr("Sent {bytes} bytes to {device}", bytes=sent_bytes, device=device), 5000)
 
     def closeEvent(self, event):
         self.save_session()

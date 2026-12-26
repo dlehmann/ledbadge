@@ -6,7 +6,7 @@ import sys
 from . import __version__
 from .core import (BRIGHTNESS, DEFAULT_FONT, FRAMES, MAX_MESSAGES, MODES, BadgeError,
                    Message, build_payload, load_image, load_preset, preview_text,
-                   render_message, send)
+                   render_message, send_messages)
 
 
 def per_message(value, count, convert, name):
@@ -122,9 +122,9 @@ def main(argv=None) -> int:
         if args.dry_run:
             print(f"{len(payload)} bytes, not sent (dry run)")
             return 0
-        device = send(payload, args.device)
+        device, sent_bytes = send_messages(messages, brightness, args.device)
     except BadgeError as exc:
         print(f"ledbadge: {exc}", file=sys.stderr)
         return 1
-    print(f"Sent {len(payload)} bytes to {device}")
+    print(f"Sent {sent_bytes} bytes to {device}")
     return 0

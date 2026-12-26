@@ -116,7 +116,8 @@ class HDSmartTests(unittest.TestCase):
         self.assertEqual(payload[off0 + 6:off0 + 8], bytes([1, 5]))
 
     def test_build_hdsmart_payload_chunks_wide_bitmaps_by_44px(self):
-        # "Moi Olli!" renders wider than 44px; HDSmart reads 44px (6-bank) chunks.
+        # "Moi Olli!" renders wider than 44px; HDSmart reads 44px (6-bank) chunks,
+        # and left scroll prepends one 44px blank chunk to wipe the previous screen.
         msg = core.Message(text="Moi Olli!", mode="left", speed=4)
         bmp, _ = core.render_message(msg)
         self.assertGreater(bmp.width, core.WIDTH)
@@ -125,13 +126,16 @@ class HDSmartTests(unittest.TestCase):
         payload = core.build_hdsmart_payload([msg])
         off0 = struct.unpack_from(">I", payload, 50)[0]
         img_len, img_w, _ = struct.unpack_from(">HHB", payload, off0 + 30)
-        self.assertEqual(img_w, 2 * core.WIDTH)
-        self.assertEqual(img_len, 5 + 2 * 6 * core.HEIGHT)
-        # Pixel at logical x=44 must be placed at chunk 1, x=0 (MSB of byte 66 + y).
-        bits = payload[off0 + 35:off0 + 35 + 2 * 6 * core.HEIGHT]
+        chunk_bytes = 6 * core.HEIGHT
+        self.assertEqual(img_w, 3 * core.WIDTH)
+        self.assertEqual(img_len, 5 + 3 * chunk_bytes)
+        bits = payload[off0 + 35:off0 + 35 + 3 * chunk_bytes]
+        # Chunk 0 is all 0xFF (blank wipe).
+        self.assertEqual(bits[:chunk_bytes], bytes([0xFF] * chunk_bytes))
+        # Logical x=44 is in chunk 2 (index 2 * chunk_bytes + y, MSB).
         for y in range(core.HEIGHT):
-            lit_in_chunk1 = not (bits[66 + y] & 0x80)
-            self.assertEqual(lit_in_chunk1, bool(bmp.getpixel((44, y))))
+            lit_in_chunk2 = not (bits[2 * chunk_bytes + y] & 0x80)
+            self.assertEqual(lit_in_chunk2, bool(bmp.getpixel((44, y))))
 
     def test_find_device_prefers_wang_and_filters_hdsmart(self):
         hdsmart_dev = {
@@ -184,34 +188,16 @@ class HDSmartTests(unittest.TestCase):
         self.assertTrue(fake_dev.closed)
         self.assertEqual(fake_dev.writes[0], core.hdsmart_frame(3, b"0"))
 
-    def test_send_messages_clears_before_hdsmart_scroll(self):
-        hdsmart_dev = {
-            "vendor_id": 0x0483,
-            "product_id": 0x5750,
-            "interface_number": 0,
-            "usage_page": 0x8C,
-            "path": b"DevSrvsID:hdsmart",
-        }
-        msgs = [core.Message(text="HI!", mode="left", speed=4)]
-        blank_payload = core.build_hdsmart_payload([core.Message(text=" ", mode="fixed", speed=4)])
-        real_payload = core.build_hdsmart_payload(msgs)
-        blank_count = (len(blank_payload) + 51) // 52
-        real_count = (len(real_payload) + 51) // 52
-        replies = (
-            [_make_reply(3, 1, b"\x00\x2c\x0b")]
-            + [_make_reply(0, i + 1, b"\x00") for i in range(blank_count)]
-            + [_make_reply(3, 1, b"\x00\x2c\x0b")]
-            + [_make_reply(0, i + 1, b"\x00") for i in range(real_count)]
-        )
-        fake_dev = FakeHidDevice(replies)
-        with patch.object(core, "IS_LINUX", False), patch.object(
-            core, "_hidapi", return_value=FakeHidModule([hdsmart_dev], fake_dev)
-        ), patch.object(core.time, "sleep") as sleep_mock:
-            device, sent_bytes = core.send_messages(msgs, brightness=100)
-        self.assertEqual(device, "DevSrvsID:hdsmart")
-        self.assertEqual(sent_bytes, len(real_payload))
-        self.assertEqual(len(fake_dev.writes), 1 + blank_count + 1 + real_count)
-        sleep_mock.assert_called_once_with(1.5)
+    def test_build_hdsmart_payload_appends_blank_chunk_for_right_scroll(self):
+        msg = core.Message(text="HI!", mode="right", speed=4)
+        payload = core.build_hdsmart_payload([msg])
+        off0 = struct.unpack_from(">I", payload, 50)[0]
+        img_len, img_w, _ = struct.unpack_from(">HHB", payload, off0 + 30)
+        chunk_bytes = 6 * core.HEIGHT
+        self.assertEqual(img_w, 2 * core.WIDTH)
+        self.assertEqual(img_len, 5 + 2 * chunk_bytes)
+        bits = payload[off0 + 35:off0 + 35 + 2 * chunk_bytes]
+        self.assertEqual(bits[chunk_bytes:], bytes([0xFF] * chunk_bytes))
 
 
 if __name__ == "__main__":

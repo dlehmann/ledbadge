@@ -502,15 +502,19 @@ def build_hdsmart_payload(messages: list[Message]) -> bytes:
         bmp, _ = render_message(msg)
         # HDSmart skips the 4 unused bits at the end of every 6-bank (48-px) slice,
         # so wide bitmaps must be packed as 44-px (66-byte) chunks.
+        blank_chunk = bytes([0xFF] * (math.ceil(WIDTH / 8) * HEIGHT))
+        packed = bytearray(blank_chunk) if msg.mode == "left" else bytearray()
         n_chunks = math.ceil(bmp.width / WIDTH)
-        packed = bytearray()
         for chunk_idx in range(n_chunks):
             chunk = Image.new("1", (WIDTH, HEIGHT), 0)
             x0 = chunk_idx * WIDTH
             chunk.paste(bmp.crop((x0, 0, min(x0 + WIDTH, bmp.width), HEIGHT)), (0, 0))
             packed += pack_hdsmart_bitmap(chunk)
+        if msg.mode == "right":
+            packed += blank_chunk
+        total_chunks = n_chunks + int(msg.mode in ("left", "right"))
         bits = bytes(packed)
-        image_block = struct.pack(">HHB", len(bits) + 5, n_chunks * WIDTH, 0) + bits
+        image_block = struct.pack(">HHB", len(bits) + 5, total_chunks * WIDTH, 0) + bits
         pheader = bytearray(30)
         struct.pack_into(">H", pheader, 0, 30 + len(image_block))
         hold = 0 if msg.mode in ("left", "right") else 3
@@ -743,11 +747,6 @@ def send_messages(messages: list[Message], brightness: int = 100,
                          "(many badges ship with a charge-only cable).")
     if device_protocol(device) == "hdsmart":
         payload = build_hdsmart_payload(messages)
-        if messages and messages[0].mode in ("left", "right"):
-            # HDSmart scrolls the previous framebuffer off unless cleared first.
-            blank = build_hdsmart_payload([Message(text=" ", mode="fixed", speed=4)])
-            _send_hdsmart(blank, device)
-            time.sleep(1.5)
         _send_hdsmart(payload, device)
         return device, len(payload)
     payload = build_payload(messages, brightness)

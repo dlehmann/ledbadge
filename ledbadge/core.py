@@ -35,6 +35,8 @@ from functools import lru_cache
 
 from PIL import Image, ImageDraw, ImageFont
 
+from .pixelfont import PIXEL_FONT_NAME, render_pixel_text
+
 VENDOR_ID = 0x0416
 PRODUCT_ID = 0x5020
 HDSMART_VENDOR_ID = 0x0483
@@ -108,6 +110,7 @@ class Message:
     bold: bool = True
     size: int = 0  # font size in pixels, 0 = fit automatically
     spacing: int = 0  # extra pixels between letters
+    threshold: int = 0  # 0 = FreeType 1-bit, 1..255 = grayscale cutoff
     frame: str = "none"
     mode: str = "left"
     speed: int = 4  # 1..8
@@ -132,6 +135,8 @@ class Message:
             raise BadgeError(f"Speed must be between 1 and 8, not {self.speed}")
         if not MIN_SPACING <= self.spacing <= MAX_SPACING:
             raise BadgeError(f"Spacing must be between {MIN_SPACING} and {MAX_SPACING}")
+        if not 0 <= self.threshold <= 255:
+            raise BadgeError("Threshold must be between 0 and 255")
 
 
 # --------------------------------------------------------------------------- fonts
@@ -234,21 +239,27 @@ def _font(path: str, face: int, size: int) -> ImageFont.FreeTypeFont:
 
 # --------------------------------------------------------------------------- rendering
 
-def _draw_text(text: str, font: ImageFont.FreeTypeFont, spacing: int) -> Image.Image:
+def _draw_text(text: str, font: ImageFont.FreeTypeFont, spacing: int,
+               threshold: int = 0) -> Image.Image:
     """Draw text on a generous canvas; returns the untrimmed 1-bit image."""
     ascent, descent = font.getmetrics()
     advances = [font.getlength(ch) for ch in text]
     width = int(sum(advances) + max(spacing, 0) * len(text) + font.size + 8)
-    img = Image.new("1", (max(width, 1), ascent + descent + 8), 0)
+    mode = "L" if threshold else "1"
+    fill = 255 if threshold else 1
+    img = Image.new(mode, (max(width, 1), ascent + descent + 8), 0)
     draw = ImageDraw.Draw(img)
-    draw.fontmode = "1"  # no anti-aliasing, crisp LEDs
+    if not threshold:
+        draw.fontmode = "1"  # no anti-aliasing, crisp LEDs
     if spacing == 0:
-        draw.text((4, 4), text, font=font, fill=1)  # keeps the font's kerning
+        draw.text((4, 4), text, font=font, fill=fill)  # keeps the font's kerning
     else:
         x = 4.0
         for ch, advance in zip(text, advances):
-            draw.text((round(x), 4), ch, font=font, fill=1)
+            draw.text((round(x), 4), ch, font=font, fill=fill)
             x += advance + spacing
+    if threshold:
+        img = img.point(lambda v: 255 if v >= threshold else 0, mode="1")
     return img
 
 
@@ -259,17 +270,21 @@ def _ink(img: Image.Image) -> Image.Image | None:
 
 def render_text(text: str, font: str = DEFAULT_FONT, bold: bool = True, size: int = 0,
                 spacing: int = 0, max_height: int = HEIGHT,
-                max_width: int | None = None) -> tuple[Image.Image, int]:
+                max_width: int | None = None, threshold: int = 0) -> tuple[Image.Image, int]:
     """Render text trimmed to its ink. Returns the image and the font size used.
 
     With size 0 the largest size is picked whose ink fits max_height (and
     max_width, if given). A fixed size that is too high is cut off evenly.
     """
+    if font == PIXEL_FONT_NAME:
+        if not text.strip():
+            return Image.new("1", (1, max_height), 0), 7
+        return render_pixel_text(text, spacing)
     path, face = resolve_font(font, bold)
     if not text.strip():
         return Image.new("1", (1, max_height), 0), size or 0
     if size:
-        ink = _ink(_draw_text(text, _font(path, face, size), spacing))
+        ink = _ink(_draw_text(text, _font(path, face, size), spacing, threshold))
         if ink is None:
             return Image.new("1", (1, max_height), 0), size
         if ink.height > max_height:
@@ -278,7 +293,7 @@ def render_text(text: str, font: str = DEFAULT_FONT, bold: bool = True, size: in
         return ink, size
     ink, used = None, 5
     for candidate in range(24, 4, -1):
-        ink = _ink(_draw_text(text, _font(path, face, candidate), spacing))
+        ink = _ink(_draw_text(text, _font(path, face, candidate), spacing, threshold))
         used = candidate
         if ink is None:
             return Image.new("1", (1, max_height), 0), candidate
@@ -381,7 +396,7 @@ def render_message(msg: Message) -> tuple[Image.Image, int]:
     else:
         max_w = (WIDTH - 4 if bordered else WIDTH) if static else None
         content, size = render_text(msg.text, msg.font, msg.bold, msg.size, msg.spacing,
-                                    inner_h, max_w)
+                                    inner_h, max_w, msg.threshold)
     if static:
         width = max(WIDTH, content.width)
     elif bordered:

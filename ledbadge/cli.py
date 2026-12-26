@@ -62,6 +62,8 @@ def parse_args(argv):
     p.add_argument("--regular", action="store_true", help="use the regular instead of the bold font")
     p.add_argument("--size", default="0", help="font size in pixels, 0 = fit (default: 0)")
     p.add_argument("--spacing", default="0", help="extra pixels between letters, -1 to 4")
+    p.add_argument("--threshold", default="0",
+                   help="grayscale cutoff 1-255, or 0 for FreeType 1-bit (default: 0)")
     p.add_argument("--invert-image", action="store_true",
                    help="light up bright instead of dark image pixels")
     p.add_argument("-d", "--device", help="device: hidraw node on Linux, hidapi path elsewhere (default: auto-detect)")
@@ -84,10 +86,12 @@ def messages_from_args(args) -> list[Message]:
     fonts = per_message(args.font, n, str, "font")
     sizes = per_message(args.size, n, int, "size")
     spacings = per_message(args.spacing, n, int, "spacing")
+    thresholds = per_message(args.threshold, n, int, "threshold")
     messages = []
     for i, text in enumerate(args.messages):
         msg = Message(font=fonts[i], bold=not args.regular, size=sizes[i], spacing=spacings[i],
-                      frame=frames[i], mode=modes[i], speed=speeds[i], blink=blinks[i])
+                      threshold=thresholds[i], frame=frames[i], mode=modes[i],
+                      speed=speeds[i], blink=blinks[i])
         if text.startswith("@"):
             msg.pixels = load_image(text[1:], invert=args.invert_image)
         else:

@@ -743,6 +743,11 @@ def send_messages(messages: list[Message], brightness: int = 100,
                          "(many badges ship with a charge-only cable).")
     if device_protocol(device) == "hdsmart":
         payload = build_hdsmart_payload(messages)
+        if messages and messages[0].mode in ("left", "right"):
+            # HDSmart scrolls the previous framebuffer off unless cleared first.
+            blank = build_hdsmart_payload([Message(text=" ", mode="fixed", speed=4)])
+            _send_hdsmart(blank, device)
+            time.sleep(1.5)
         _send_hdsmart(payload, device)
         return device, len(payload)
     payload = build_payload(messages, brightness)

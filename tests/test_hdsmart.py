@@ -184,6 +184,35 @@ class HDSmartTests(unittest.TestCase):
         self.assertTrue(fake_dev.closed)
         self.assertEqual(fake_dev.writes[0], core.hdsmart_frame(3, b"0"))
 
+    def test_send_messages_clears_before_hdsmart_scroll(self):
+        hdsmart_dev = {
+            "vendor_id": 0x0483,
+            "product_id": 0x5750,
+            "interface_number": 0,
+            "usage_page": 0x8C,
+            "path": b"DevSrvsID:hdsmart",
+        }
+        msgs = [core.Message(text="HI!", mode="left", speed=4)]
+        blank_payload = core.build_hdsmart_payload([core.Message(text=" ", mode="fixed", speed=4)])
+        real_payload = core.build_hdsmart_payload(msgs)
+        blank_count = (len(blank_payload) + 51) // 52
+        real_count = (len(real_payload) + 51) // 52
+        replies = (
+            [_make_reply(3, 1, b"\x00\x2c\x0b")]
+            + [_make_reply(0, i + 1, b"\x00") for i in range(blank_count)]
+            + [_make_reply(3, 1, b"\x00\x2c\x0b")]
+            + [_make_reply(0, i + 1, b"\x00") for i in range(real_count)]
+        )
+        fake_dev = FakeHidDevice(replies)
+        with patch.object(core, "IS_LINUX", False), patch.object(
+            core, "_hidapi", return_value=FakeHidModule([hdsmart_dev], fake_dev)
+        ), patch.object(core.time, "sleep") as sleep_mock:
+            device, sent_bytes = core.send_messages(msgs, brightness=100)
+        self.assertEqual(device, "DevSrvsID:hdsmart")
+        self.assertEqual(sent_bytes, len(real_payload))
+        self.assertEqual(len(fake_dev.writes), 1 + blank_count + 1 + real_count)
+        sleep_mock.assert_called_once_with(1.5)
+
 
 if __name__ == "__main__":
     unittest.main()
